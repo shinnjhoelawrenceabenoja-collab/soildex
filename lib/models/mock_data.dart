@@ -1,16 +1,17 @@
-// In-memory stand-ins for the logged-in person and their soil scans.
-//
-// Nothing here talks to a server. The scan screen adds new readings to
-// sampleScans, and the dashboard reads that same list.
+import 'package:uuid/uuid.dart';
 
-/// Someone using SoilDex. [role] is either "Farmer" or "Agronomist".
+// SoilDex user and scan models.
+
+/// A registered SoilDex account and its database-assigned identity.
 class AppUser {
   const AppUser({
+    required this.id,
     required this.name,
     required this.email,
     required this.role,
   });
 
+  final String id;
   final String name;
   final String email;
   final String role;
@@ -21,7 +22,8 @@ class AppUser {
 /// [ph] is acidity (7 is neutral). [ec] is electrical conductivity in dS/m,
 /// which we use as a simple measure of salts in the soil.
 class SoilScan {
-  const SoilScan({
+  SoilScan({
+    String? id,
     required this.cropName,
     required this.ph,
     required this.ec,
@@ -32,15 +34,20 @@ class SoilScan {
     required this.cropRelativeGrade,
     required this.remediationTip,
     required this.scannedAt,
-  });
+    this.ownerId,
+    this.isSynced = false,
+    this.latitude,
+    this.longitude,
+  }) : id = id ?? const Uuid().v4();
 
+  final String id;
   final String cropName;
   final double ph;
   final double ec;
   final double moisture;
   final double temperature;
 
-  /// Texture guessed from a photo, such as Loam or Clay.
+  /// Texture returned by the image classifier, or an explicit unavailable state.
   final String visualSoilClass;
 
   /// How healthy the soil looks on its own, ignoring the crop.
@@ -53,61 +60,101 @@ class SoilScan {
   final String remediationTip;
 
   final DateTime scannedAt;
+  final String? ownerId;
+  final bool isSynced;
+  final double? latitude;
+  final double? longitude;
+
+  SoilScan copyWith({bool? isSynced}) {
+    return SoilScan(
+      id: id,
+      cropName: cropName,
+      ph: ph,
+      ec: ec,
+      moisture: moisture,
+      temperature: temperature,
+      visualSoilClass: visualSoilClass,
+      generalGrade: generalGrade,
+      cropRelativeGrade: cropRelativeGrade,
+      remediationTip: remediationTip,
+      scannedAt: scannedAt,
+      ownerId: ownerId,
+      isSynced: isSynced ?? this.isSynced,
+      latitude: latitude,
+      longitude: longitude,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'crop_name': cropName,
+    'ph': ph,
+    'ec': ec,
+    'moisture': moisture,
+    'temperature': temperature,
+    'visual_soil_class': visualSoilClass,
+    'general_grade': generalGrade,
+    'crop_relative_grade': cropRelativeGrade,
+    'remediation_tip': remediationTip,
+    'scanned_at': scannedAt.toUtc().toIso8601String(),
+    'owner_id': ownerId,
+    'is_synced': isSynced,
+    'latitude': latitude,
+    'longitude': longitude,
+  };
+
+  factory SoilScan.fromJson(Map<String, Object?> json) {
+    return SoilScan(
+      id: json['id']! as String,
+      cropName: json['crop_name']! as String,
+      ph: (json['ph']! as num).toDouble(),
+      ec: (json['ec']! as num).toDouble(),
+      moisture: (json['moisture']! as num).toDouble(),
+      temperature: (json['temperature']! as num).toDouble(),
+      visualSoilClass: json['visual_soil_class']! as String,
+      generalGrade: json['general_grade']! as String,
+      cropRelativeGrade: json['crop_relative_grade']! as String,
+      remediationTip: json['remediation_tip']! as String,
+      scannedAt: DateTime.parse(json['scanned_at']! as String),
+      ownerId: json['owner_id'] as String?,
+      isSynced: json['is_synced'] as bool? ?? false,
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+    );
+  }
 }
 
-/// Choices shown in the register screen dropdown.
-const List<String> userRoles = <String>['Farmer', 'Agronomist'];
+/// Self-service roles. Admin accounts must be assigned by an administrator.
+const List<String> userRoles = <String>['user', 'agronomist'];
 
 /// Choices shown in the scan screen dropdown.
 const List<String> targetCrops = <String>['Paddy Rice', 'Cacao', 'Banana'];
 
-/// The person we treat as logged in. Register overwrites this.
+/// Replaced with the authenticated account after sign-in.
 AppUser currentUser = const AppUser(
-  name: 'Maria Santos',
-  email: 'maria.santos@cabadbaran.ph',
-  role: 'Farmer',
+  id: '',
+  name: 'SoilDex user',
+  email: '',
+  role: 'user',
 );
 
-/// Newest scans first. Starts with three examples for Cabadbaran City.
-final List<SoilScan> sampleScans = <SoilScan>[
-  diagnoseScan(
-    cropName: 'Paddy Rice',
-    ph: 5.8,
-    ec: 0.6,
-    moisture: 48,
-    temperature: 28,
-    photoCaptured: true,
-    scannedAt: DateTime(2026, 11, 24),
-  ),
-  diagnoseScan(
-    cropName: 'Cacao',
-    ph: 5.2,
-    ec: 0.8,
-    moisture: 70,
-    temperature: 33,
-    photoCaptured: true,
-    scannedAt: DateTime(2026, 11, 18),
-  ),
-  diagnoseScan(
-    cropName: 'Banana',
-    ph: 6.4,
-    ec: 2.4,
-    moisture: 22,
-    temperature: 29,
-    photoCaptured: true,
-    scannedAt: DateTime(2026, 11, 9),
-  ),
-];
+/// Newest scans first. This list is restored from local storage at startup.
+final List<SoilScan> sampleScans = <SoilScan>[];
 
-/// Saves a scan in memory so the dashboard can show it. Nothing is written to disk.
+/// Scans that belong to the currently signed-in account on this device.
+List<SoilScan> get currentUserScans => sampleScans
+    .where((scan) => scan.ownerId == currentUser.id)
+    .toList(growable: false);
+
+/// Adds a scan to the in-memory list. [LocalScanStore] persists it to disk.
 void saveScan(SoilScan scan) {
   sampleScans.insert(0, scan);
 }
 
 /// Builds grades and a tip from the numbers typed on the scan screen.
 ///
-/// These rules are a teaching placeholder. A later version can swap in a
-/// real soil model without changing the screens.
+/// Uses provisional tolerance ranges until locally validated crop baselines
+/// are loaded from the backend.
 SoilScan diagnoseScan({
   required String cropName,
   required double ph,
@@ -123,10 +170,9 @@ SoilScan diagnoseScan({
     ec: ec,
     moisture: moisture,
     temperature: temperature,
-    visualSoilClass: _visualSoilClass(
-      photoCaptured: photoCaptured,
-      moisture: moisture,
-    ),
+    visualSoilClass: photoCaptured
+        ? 'Not classified (CNN model unavailable)'
+        : 'Not captured',
     generalGrade: _generalGrade(
       ph: ph,
       ec: ec,
@@ -138,6 +184,7 @@ SoilScan diagnoseScan({
       ph: ph,
       ec: ec,
       moisture: moisture,
+      temperature: temperature,
     ),
     remediationTip: _remediationTip(
       cropName: cropName,
@@ -146,6 +193,7 @@ SoilScan diagnoseScan({
       moisture: moisture,
     ),
     scannedAt: scannedAt ?? DateTime.now(),
+    ownerId: currentUser.id,
   );
 }
 
@@ -168,66 +216,20 @@ String formatScanDate(DateTime date) {
   return '${date.day} ${months[date.month - 1]} ${date.year}';
 }
 
-/// Pretends a photo was classified. Wetter soil is treated as a finer texture.
-String _visualSoilClass({
-  required bool photoCaptured,
-  required double moisture,
-}) {
-  if (!photoCaptured) {
-    return 'Not captured';
-  }
-  if (moisture >= 55) {
-    return 'Clay';
-  }
-  if (moisture >= 35) {
-    return 'Loam';
-  }
-  return 'Sandy Loam';
-}
-
-/// Scores pH, salts, moisture, and temperature, then picks a word grade.
+/// Scores pH, salts, moisture, and temperature on a provisional baseline.
 String _generalGrade({
   required double ph,
   required double ec,
   required double moisture,
   required double temperature,
 }) {
-  var points = 0;
-
-  if (ph >= 6.0 && ph <= 7.0) {
-    points += 2;
-  } else if (ph >= 5.5 && ph <= 7.5) {
-    points += 1;
-  }
-
-  if (ec >= 0.2 && ec <= 1.2) {
-    points += 2;
-  } else if (ec <= 2.0) {
-    points += 1;
-  }
-
-  if (moisture >= 25 && moisture <= 60) {
-    points += 2;
-  } else if (moisture >= 15 && moisture <= 80) {
-    points += 1;
-  }
-
-  if (temperature >= 24 && temperature <= 32) {
-    points += 2;
-  } else if (temperature >= 18 && temperature <= 36) {
-    points += 1;
-  }
-
-  if (points >= 7) {
-    return 'Excellent';
-  }
-  if (points >= 5) {
-    return 'Good';
-  }
-  if (points >= 3) {
-    return 'Fair';
-  }
-  return 'Poor';
+  final matches = [
+    ph >= 5.5 && ph <= 7.5,
+    ec <= 2.0,
+    moisture >= 15 && moisture <= 80,
+    temperature >= 18 && temperature <= 36,
+  ].where((withinRange) => withinRange).length;
+  return _gradeFromMatches(matches);
 }
 
 /// Compares the reading with a rough comfort range for the chosen crop.
@@ -236,37 +238,45 @@ String _cropRelativeGrade({
   required double ph,
   required double ec,
   required double moisture,
+  required double temperature,
 }) {
-  final bool phOk;
-  final bool moistureOk;
-
+  final double phMin;
+  final double phMax;
+  final double moistureMin;
+  final double moistureMax;
   if (cropName == 'Paddy Rice') {
-    phOk = ph >= 5.5 && ph <= 6.5;
-    moistureOk = moisture >= 40 && moisture <= 80;
+    phMin = 5.5;
+    phMax = 6.5;
+    moistureMin = 40;
+    moistureMax = 80;
   } else if (cropName == 'Cacao') {
-    phOk = ph >= 6.0 && ph <= 7.0;
-    moistureOk = moisture >= 25 && moisture <= 55;
+    phMin = 6.0;
+    phMax = 7.0;
+    moistureMin = 25;
+    moistureMax = 55;
   } else if (cropName == 'Banana') {
-    phOk = ph >= 5.5 && ph <= 7.0;
-    moistureOk = moisture >= 30 && moisture <= 60;
+    phMin = 5.5;
+    phMax = 7.0;
+    moistureMin = 30;
+    moistureMax = 60;
   } else {
-    phOk = ph >= 5.5 && ph <= 7.0;
-    moistureOk = moisture >= 20 && moisture <= 70;
+    phMin = 5.5;
+    phMax = 7.0;
+    moistureMin = 20;
+    moistureMax = 70;
   }
 
-  final saltOk = ec >= 0.1 && ec <= 1.5;
-  final matches = (phOk ? 1 : 0) + (moistureOk ? 1 : 0) + (saltOk ? 1 : 0);
+  final matches = [
+    ph >= phMin && ph <= phMax,
+    ec <= 1.5,
+    moisture >= moistureMin && moisture <= moistureMax,
+    temperature >= 18 && temperature <= 36,
+  ].where((withinRange) => withinRange).length;
+  return _gradeFromMatches(matches);
+}
 
-  if (matches == 3) {
-    return 'Highly Suitable';
-  }
-  if (matches == 2) {
-    return 'Suitable';
-  }
-  if (matches == 1) {
-    return 'Marginal';
-  }
-  return 'Not Suitable';
+String _gradeFromMatches(int matches) {
+  return const ['D', 'C', 'B', 'A', 'S'][matches];
 }
 
 /// Picks one piece of advice from the reading that most needs attention.
@@ -276,20 +286,29 @@ String _remediationTip({
   required double ec,
   required double moisture,
 }) {
+  String finding;
+  String action;
   if (ph < 5.5) {
-    return 'Soil is acidic for $cropName. Apply agricultural lime, then scan again in about four weeks.';
+    finding = 'Soil pH is below the provisional range for $cropName.';
+    action = 'Ask an extension worker to confirm a lime recommendation before applying amendments.';
+  } else if (ph > 7.5) {
+    finding = 'Soil pH is above the provisional range for $cropName.';
+    action = 'Ask an extension worker to confirm a suitable correction plan before changing soil chemistry.';
+  } else if (ec > 2.0) {
+    finding = 'Electrical conductivity is elevated for $cropName.';
+    action = 'Check irrigation-water quality and field drainage with an extension worker before leaching.';
+  } else if (moisture < 20) {
+    finding = 'Soil moisture is low for $cropName.';
+    action = 'Review irrigation and mulch practices, then recheck the reading.';
+  } else if (moisture > 80 && cropName != 'Paddy Rice') {
+    finding = 'Soil moisture is high for $cropName.';
+    action = 'Check field drainage and recheck before changing irrigation.';
+  } else {
+    finding = 'Readings are within broad provisional ranges for $cropName.';
+    action = 'Continue monitoring and confirm amendments with local soil-test guidance.';
   }
-  if (ph > 7.5) {
-    return 'Soil is alkaline for $cropName. Mix in compost and scan again before planting.';
-  }
-  if (ec > 2.0) {
-    return 'Salts are high for $cropName. Flush the field with clean water and improve drainage.';
-  }
-  if (moisture < 20) {
-    return 'Soil is dry for $cropName. Irrigate, then cover the soil with mulch.';
-  }
-  if (moisture > 80 && cropName != 'Paddy Rice') {
-    return 'Soil is very wet for $cropName. Improve drainage so roots are not sitting in water.';
-  }
-  return 'Readings look workable for $cropName. Keep mulch in place and scan again next month.';
+
+  return 'Level 1 - Finding: $finding\n'
+      'Level 2 - Next step: $action\n'
+      'Level 3 - Quantitative dose: Not calculated until crop baselines and local soil-test data are verified.';
 }

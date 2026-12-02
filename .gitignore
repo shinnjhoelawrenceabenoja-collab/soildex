@@ -27,3 +27,8 @@ doc/api/
 
 .flutter-plugins
 .flutter-plugins-dependencies
+
+# Python backend
+backend/.venv/
+backend/__pycache__/
+backend/**/*.py[cod]
